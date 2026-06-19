@@ -1,4 +1,4 @@
-import type { Particle, SimParams, Preset } from '../types'
+import type { Particle, SimParams, Preset, TemperatureSource } from '../types'
 
 export const DEFAULT_PARAMS: SimParams = {
   gravity: 9.8,
@@ -10,6 +10,10 @@ export const DEFAULT_PARAMS: SimParams = {
   dt: 0.004,
   damping: 0.5,
   boundaryStiffness: 10000,
+  thermalDiffusion: 50,
+  buoyancyStrength: 80,
+  ambientTemperature: 25,
+  temperatureColorMode: true,
 }
 
 export const PRESETS: Preset[] = [
@@ -45,6 +49,30 @@ export const PRESETS: Preset[] = [
     particleCount: 900,
     initialConfig: 'wave',
   },
+  {
+    name: 'thermal',
+    label: '温度对流',
+    description: '底部加热顶部冷却，观察热对流环流现象',
+    params: { gravity: 9.8, viscosity: 0.8, gasConstant: 2000, smoothingRadius: 16, thermalDiffusion: 60, buoyancyStrength: 100 },
+    particleCount: 900,
+    initialConfig: 'dam',
+    temperatureSources: [
+      { id: 1, x: 400, y: 480, radius: 120, temperature: 80, type: 'heat' },
+      { id: 2, x: 400, y: 20, radius: 120, temperature: 0, type: 'cold' },
+    ],
+  },
+  {
+    name: 'thermal2',
+    label: '冷热对峙',
+    description: '左侧热源右侧冷源，观察温度驱动的复杂流动',
+    params: { gravity: 9.8, viscosity: 0.6, gasConstant: 2200, smoothingRadius: 15, thermalDiffusion: 70, buoyancyStrength: 120 },
+    particleCount: 1000,
+    initialConfig: 'dam',
+    temperatureSources: [
+      { id: 1, x: 60, y: 250, radius: 100, temperature: 90, type: 'heat' },
+      { id: 2, x: 740, y: 250, radius: 100, temperature: -10, type: 'cold' },
+    ],
+  },
 ]
 
 // SPH Kernel constants
@@ -78,8 +106,10 @@ export class SPHEngine {
   params: SimParams
   width: number
   height: number
+  temperatureSources: TemperatureSource[] = []
   private grid: Map<number, number[]> = new Map()
   private cellSize: number = 0
+  private nextSourceId: number = 1
 
   constructor(count: number, width: number, height: number, params?: Partial<SimParams>) {
     this.width = width
@@ -89,7 +119,7 @@ export class SPHEngine {
   }
 
   initParticles(config: 'dam' | 'drop' | 'fountain' | 'wave', count?: number) {
-    const n = count ?? this.particles.length || 800
+    const n = count ?? (this.particles.length || 800)
     this.particles = []
 
     switch (config) {
@@ -182,7 +212,7 @@ export class SPHEngine {
   }
 
   private createParticle(x: number, y: number): Particle {
-    return { x, y, vx: 0, vy: 0, density: 0, pressure: 0, fx: 0, fy: 0 }
+    return { x, y, vx: 0, vy: 0, density: 0, pressure: 0, fx: 0, fy: 0, temperature: this.params.ambientTemperature }
   }
 
   private buildGrid() {
@@ -221,7 +251,7 @@ export class SPHEngine {
   }
 
   step() {
-    const { gravity, viscosity, restDensity, gasConstant, smoothingRadius, particleMass, dt, damping } = this.params
+    const { gravity, viscosity, restDensity, gasConstant, smoothingRadius, particleMass, dt, damping, thermalDiffusion, buoyancyStrength, ambientTemperature } = this.params
     const h = smoothingRadius
     const m = particleMass
     const n = this.particles.length
@@ -246,11 +276,12 @@ export class SPHEngine {
       pi.pressure = gasConstant * (pi.density - restDensity)
     }
 
-    // Step 4-5: Compute forces (pressure + viscosity)
+    // Step 4-5: Compute forces (pressure + viscosity) + temperature diffusion + buoyancy
     for (let i = 0; i < n; i++) {
       const pi = this.particles[i]
       let fpx = 0, fpy = 0
       let fvx = 0, fvy = 0
+      let tempDiffusion = 0
 
       const neighbors = this.getNeighbors(pi.x, pi.y)
       for (const j of neighbors) {
@@ -274,11 +305,37 @@ export class SPHEngine {
         const viscForce = viscosity * m / pj.density * viscosityLaplacian(r, h)
         fvx += viscForce * (pj.vx - pi.vx)
         fvy += viscForce * (pj.vy - pi.vy)
+
+        // Temperature diffusion (基于热传导方程)
+        const tempGrad = (pj.temperature - pi.temperature) * viscosityLaplacian(r, h)
+        tempDiffusion += thermalDiffusion * m / pj.density * tempGrad
       }
 
-      // Step 6: Sum forces + gravity
+      // Apply temperature diffusion
+      pi.temperature += tempDiffusion * dt
+
+      // Step 6: Sum forces + gravity + buoyancy
+      // Buoyancy: 温度差导致的密度变化产生浮力（Boussinesq近似）
+      const tempDelta = pi.temperature - ambientTemperature
+      const buoyancyForce = -buoyancyStrength * tempDelta * pi.density
+
       pi.fx = fpx + fvx
-      pi.fy = fpy + fvy + pi.density * gravity * 10  // gravity scaled
+      pi.fy = fpy + fvy + pi.density * gravity * 10 + buoyancyForce
+    }
+
+    // Apply temperature sources
+    for (const source of this.temperatureSources) {
+      for (const p of this.particles) {
+        const dx = p.x - source.x
+        const dy = p.y - source.y
+        const dist = Math.sqrt(dx * dx + dy * dy)
+        if (dist < source.radius) {
+          const factor = 1 - dist / source.radius
+          const targetTemp = source.temperature
+          const rate = 5 * factor
+          p.temperature += (targetTemp - p.temperature) * rate * dt
+        }
+      }
     }
 
     // Step 7: Update velocity + position (Symplectic Euler)
@@ -322,6 +379,50 @@ export class SPHEngine {
         const factor = strength * (1 - dist / radius)
         p.vx += (dx / dist) * factor
         p.vy += (dy / dist) * factor
+      }
+    }
+  }
+
+  addTemperatureSource(x: number, y: number, type: 'heat' | 'cold', radius: number = 80): TemperatureSource {
+    const temperature = type === 'heat' ? 80 : -10
+    const source: TemperatureSource = {
+      id: this.nextSourceId++,
+      x,
+      y,
+      radius,
+      temperature,
+      type,
+    }
+    this.temperatureSources.push(source)
+    return source
+  }
+
+  removeTemperatureSource(id: number) {
+    const index = this.temperatureSources.findIndex(s => s.id === id)
+    if (index >= 0) {
+      this.temperatureSources.splice(index, 1)
+    }
+  }
+
+  clearTemperatureSources() {
+    this.temperatureSources = []
+  }
+
+  setTemperatureSources(sources: TemperatureSource[]) {
+    this.temperatureSources = [...sources]
+    this.nextSourceId = Math.max(...sources.map(s => s.id), 0) + 1
+  }
+
+  applyTemperature(x: number, y: number, type: 'heat' | 'cold', strength: number = 30) {
+    const radius = 60
+    const targetTemp = type === 'heat' ? this.params.ambientTemperature + strength : this.params.ambientTemperature - strength
+    for (const p of this.particles) {
+      const dx = p.x - x
+      const dy = p.y - y
+      const dist = Math.sqrt(dx * dx + dy * dy)
+      if (dist < radius) {
+        const factor = 1 - dist / radius
+        p.temperature += (targetTemp - p.temperature) * factor * 0.3
       }
     }
   }

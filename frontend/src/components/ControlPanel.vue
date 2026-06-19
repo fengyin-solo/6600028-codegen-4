@@ -40,6 +40,26 @@ function onParticleCount(e: Event) {
 function onDt(e: Event) {
   store.updateParam('dt', parseFloat((e.target as HTMLInputElement).value))
 }
+function onThermalDiffusion(e: Event) {
+  store.updateParam('thermalDiffusion', parseFloat((e.target as HTMLInputElement).value))
+}
+function onBuoyancyStrength(e: Event) {
+  store.updateParam('buoyancyStrength', parseFloat((e.target as HTMLInputElement).value))
+}
+function onAmbientTemperature(e: Event) {
+  store.updateParam('ambientTemperature', parseFloat((e.target as HTMLInputElement).value))
+}
+function toggleTemperatureColor() {
+  store.updateParam('temperatureColorMode', !store.params.temperatureColorMode)
+}
+
+function setBrush(mode: 'impulse' | 'heat' | 'cold' | 'source-heat' | 'source-cold') {
+  store.setBrushMode(mode)
+}
+
+function clearAllSources() {
+  store.clearSources()
+}
 </script>
 
 <template>
@@ -87,6 +107,65 @@ function onDt(e: Event) {
       >
         单步
       </button>
+    </div>
+
+    <!-- Brush Mode -->
+    <div>
+      <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">交互笔刷</h3>
+      <div class="grid grid-cols-3 gap-1.5">
+        <button
+          @click="setBrush('impulse')"
+          class="text-xs py-1.5 rounded transition"
+          :class="store.brushMode === 'impulse'
+            ? 'bg-purple-600 text-white'
+            : 'bg-gray-700 text-gray-300 hover:bg-gray-600'"
+        >
+          推力
+        </button>
+        <button
+          @click="setBrush('heat')"
+          class="text-xs py-1.5 rounded transition"
+          :class="store.brushMode === 'heat'
+            ? 'bg-red-600 text-white'
+            : 'bg-gray-700 text-gray-300 hover:bg-gray-600'"
+        >
+          加热
+        </button>
+        <button
+          @click="setBrush('cold')"
+          class="text-xs py-1.5 rounded transition"
+          :class="store.brushMode === 'cold'
+            ? 'bg-blue-600 text-white'
+            : 'bg-gray-700 text-gray-300 hover:bg-gray-600'"
+        >
+          制冷
+        </button>
+        <button
+          @click="setBrush('source-heat')"
+          class="text-xs py-1.5 rounded transition"
+          :class="store.brushMode === 'source-heat'
+            ? 'bg-orange-600 text-white'
+            : 'bg-gray-700 text-gray-300 hover:bg-gray-600'"
+        >
+          热源
+        </button>
+        <button
+          @click="setBrush('source-cold')"
+          class="text-xs py-1.5 rounded transition"
+          :class="store.brushMode === 'source-cold'
+            ? 'bg-cyan-600 text-white'
+            : 'bg-gray-700 text-gray-300 hover:bg-gray-600'"
+        >
+          冷源
+        </button>
+        <button
+          @click="clearAllSources"
+          class="text-xs py-1.5 rounded bg-gray-700 text-gray-300 hover:bg-gray-600 transition"
+        >
+          清源
+        </button>
+      </div>
+      <p class="text-xs text-gray-600 mt-1">点击画布应用笔刷效果，可拖动涂抹</p>
     </div>
 
     <!-- Parameters -->
@@ -160,6 +239,64 @@ function onDt(e: Event) {
       </div>
     </div>
 
+    <!-- Temperature Parameters -->
+    <div class="space-y-3 pt-3 border-t border-gray-700">
+      <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider">温度场参数</h3>
+
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-gray-400">温度着色模式</span>
+        <button
+          @click="toggleTemperatureColor"
+          class="relative w-10 h-5 rounded-full transition"
+          :class="store.params.temperatureColorMode ? 'bg-orange-500' : 'bg-gray-600'"
+        >
+          <span
+            class="absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform"
+            :class="store.params.temperatureColorMode ? 'translate-x-5' : 'translate-x-0.5'"
+          />
+        </button>
+      </div>
+
+      <div>
+        <label class="flex justify-between text-xs text-gray-400 mb-1">
+          <span>热扩散系数</span>
+          <span class="text-gray-300">{{ store.params.thermalDiffusion.toFixed(0) }}</span>
+        </label>
+        <input
+          type="range" min="10" max="200" step="5"
+          :value="store.params.thermalDiffusion"
+          @input="onThermalDiffusion"
+          class="w-full accent-orange-500 h-1.5"
+        />
+      </div>
+
+      <div>
+        <label class="flex justify-between text-xs text-gray-400 mb-1">
+          <span>浮力强度</span>
+          <span class="text-gray-300">{{ store.params.buoyancyStrength.toFixed(0) }}</span>
+        </label>
+        <input
+          type="range" min="0" max="300" step="10"
+          :value="store.params.buoyancyStrength"
+          @input="onBuoyancyStrength"
+          class="w-full accent-orange-500 h-1.5"
+        />
+      </div>
+
+      <div>
+        <label class="flex justify-between text-xs text-gray-400 mb-1">
+          <span>环境温度</span>
+          <span class="text-gray-300">{{ store.params.ambientTemperature.toFixed(0) }}°C</span>
+        </label>
+        <input
+          type="range" min="0" max="50" step="1"
+          :value="store.params.ambientTemperature"
+          @input="onAmbientTemperature"
+          class="w-full accent-orange-500 h-1.5"
+        />
+      </div>
+    </div>
+
     <!-- Stats -->
     <div class="mt-auto pt-3 border-t border-gray-700">
       <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">运行状态</h3>
@@ -179,6 +316,14 @@ function onDt(e: Event) {
         <div class="bg-gray-900 rounded px-2 py-1.5">
           <span class="text-gray-500">最大速度</span>
           <p class="text-red-400 font-mono text-sm">{{ store.maxVelocity.toFixed(1) }}</p>
+        </div>
+        <div class="bg-gray-900 rounded px-2 py-1.5">
+          <span class="text-gray-500">平均温度</span>
+          <p class="text-orange-400 font-mono text-sm">{{ store.avgTemperature.toFixed(1) }}°</p>
+        </div>
+        <div class="bg-gray-900 rounded px-2 py-1.5">
+          <span class="text-gray-500">温度源</span>
+          <p class="text-cyan-400 font-mono text-sm">{{ store.temperatureSources.length }}</p>
         </div>
       </div>
     </div>

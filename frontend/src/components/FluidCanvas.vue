@@ -9,12 +9,23 @@ const W = 800
 const H = 500
 
 function velocityToColor(speed: number): string {
-  // Blue (slow) -> Green (medium) -> Red (fast)
   const maxSpeed = 200
   const t = Math.min(speed / maxSpeed, 1)
-  const hue = (1 - t) * 240 // 240=blue, 120=green, 0=red
+  const hue = (1 - t) * 240
   const sat = 80
   const light = 40 + t * 20
+  return `hsl(${hue}, ${sat}%, ${light}%)`
+}
+
+function temperatureToColor(temp: number): string {
+  const minTemp = -10
+  const maxTemp = 90
+  const t = (temp - minTemp) / (maxTemp - minTemp)
+  const clampedT = Math.max(0, Math.min(1, t))
+  
+  const hue = (1 - clampedT) * 240
+  const sat = 85
+  const light = 35 + clampedT * 25
   return `hsl(${hue}, ${sat}%, ${light}%)`
 }
 
@@ -49,26 +60,88 @@ function draw() {
 
   if (!store.engine) return
 
-  // Draw density heatmap background (low-res)
-  const gridSize = 20
-  const gw = Math.ceil(W / gridSize)
-  const gh = Math.ceil(H / gridSize)
-  const densityGrid = new Float32Array(gw * gh)
-  for (const p of store.engine.particles) {
-    const gx = Math.floor(p.x / gridSize)
-    const gy = Math.floor(p.y / gridSize)
-    if (gx >= 0 && gx < gw && gy >= 0 && gy < gh) {
-      densityGrid[gy * gw + gx] += p.density
+  // Draw temperature sources
+  for (const source of store.engine.temperatureSources) {
+    const gradient = ctx.createRadialGradient(source.x, source.y, 0, source.x, source.y, source.radius)
+    if (source.type === 'heat') {
+      gradient.addColorStop(0, 'rgba(239, 68, 68, 0.35)')
+      gradient.addColorStop(0.5, 'rgba(239, 68, 68, 0.15)')
+      gradient.addColorStop(1, 'rgba(239, 68, 68, 0)')
+    } else {
+      gradient.addColorStop(0, 'rgba(59, 130, 246, 0.35)')
+      gradient.addColorStop(0.5, 'rgba(59, 130, 246, 0.15)')
+      gradient.addColorStop(1, 'rgba(59, 130, 246, 0)')
     }
+    ctx.fillStyle = gradient
+    ctx.beginPath()
+    ctx.arc(source.x, source.y, source.radius, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Draw source center indicator
+    ctx.fillStyle = source.type === 'heat' ? '#ef4444' : '#3b82f6'
+    ctx.beginPath()
+    ctx.arc(source.x, source.y, 5, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = '#fff'
+    ctx.lineWidth = 1.5
+    ctx.stroke()
   }
-  const maxDens = Math.max(...densityGrid, 1)
-  for (let gy = 0; gy < gh; gy++) {
-    for (let gx = 0; gx < gw; gx++) {
-      const d = densityGrid[gy * gw + gx]
-      if (d > 0) {
-        const alpha = Math.min(d / maxDens * 0.15, 0.15)
-        ctx.fillStyle = `rgba(59, 130, 246, ${alpha})`
-        ctx.fillRect(gx * gridSize, gy * gridSize, gridSize, gridSize)
+
+  // Draw temperature heatmap background (low-res)
+  if (store.params.temperatureColorMode) {
+    const gridSize = 16
+    const gw = Math.ceil(W / gridSize)
+    const gh = Math.ceil(H / gridSize)
+    const tempGrid = new Float32Array(gw * gh)
+    const countGrid = new Float32Array(gw * gh)
+    
+    for (const p of store.engine.particles) {
+      const gx = Math.floor(p.x / gridSize)
+      const gy = Math.floor(p.y / gridSize)
+      if (gx >= 0 && gx < gw && gy >= 0 && gy < gh) {
+        tempGrid[gy * gw + gx] += p.temperature
+        countGrid[gy * gw + gx] += 1
+      }
+    }
+    
+    for (let gy = 0; gy < gh; gy++) {
+      for (let gx = 0; gx < gw; gx++) {
+        const idx = gy * gw + gx
+        if (countGrid[idx] > 0) {
+          const avgTemp = tempGrid[idx] / countGrid[idx]
+          const minTemp = -10
+          const maxTemp = 90
+          const t = (avgTemp - minTemp) / (maxTemp - minTemp)
+          const clampedT = Math.max(0, Math.min(1, t))
+          const hue = (1 - clampedT) * 240
+          const alpha = 0.12 + clampedT * 0.08
+          ctx.fillStyle = `hsla(${hue}, 85%, 50%, ${alpha})`
+          ctx.fillRect(gx * gridSize, gy * gridSize, gridSize, gridSize)
+        }
+      }
+    }
+  } else {
+    // Draw density heatmap background (low-res)
+    const gridSize = 20
+    const gw = Math.ceil(W / gridSize)
+    const gh = Math.ceil(H / gridSize)
+    const densityGrid = new Float32Array(gw * gh)
+    for (const p of store.engine.particles) {
+      const gx = Math.floor(p.x / gridSize)
+      const gy = Math.floor(p.y / gridSize)
+      if (gx >= 0 && gx < gw && gy >= 0 && gy < gh) {
+        densityGrid[gy * gw + gx] += p.density
+      }
+    }
+    const maxDens = Math.max(...densityGrid, 1)
+    for (let gy = 0; gy < gh; gy++) {
+      for (let gx = 0; gx < gw; gx++) {
+        const d = densityGrid[gy * gw + gx]
+        if (d > 0) {
+          const alpha = Math.min(d / maxDens * 0.15, 0.15)
+          ctx.fillStyle = `rgba(59, 130, 246, ${alpha})`
+          ctx.fillRect(gx * gridSize, gy * gridSize, gridSize, gridSize)
+        }
       }
     }
   }
@@ -76,8 +149,13 @@ function draw() {
   // Draw particles
   const particles = store.engine.particles
   for (const p of particles) {
-    const speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy)
-    const color = velocityToColor(speed)
+    let color: string
+    if (store.params.temperatureColorMode) {
+      color = temperatureToColor(p.temperature)
+    } else {
+      const speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy)
+      color = velocityToColor(speed)
+    }
     const radius = 4
 
     ctx.beginPath()
@@ -99,6 +177,22 @@ function draw() {
   ctx.fillStyle = '#94a3b8'
   ctx.font = '11px monospace'
   ctx.fillText(`Frame: ${store.frameCount}`, W - 114, 44)
+
+  // Current brush mode indicator
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.6)'
+  ctx.fillRect(5, 5, 90, 22)
+  let brushLabel = ''
+  let brushColor = '#94a3b8'
+  switch (store.brushMode) {
+    case 'impulse': brushLabel = '推力'; brushColor = '#a78bfa'; break
+    case 'heat': brushLabel = '加热'; brushColor = '#ef4444'; break
+    case 'cold': brushLabel = '制冷'; brushColor = '#3b82f6'; break
+    case 'source-heat': brushLabel = '热源'; brushColor = '#f97316'; break
+    case 'source-cold': brushLabel = '冷源'; brushColor = '#06b6d4'; break
+  }
+  ctx.fillStyle = brushColor
+  ctx.font = 'bold 11px monospace'
+  ctx.fillText(`笔刷: ${brushLabel}`, 10, 20)
 }
 
 let raf: number | null = null
@@ -114,7 +208,21 @@ function onClick(e: MouseEvent) {
   const scaleY = H / rect.height
   const x = (e.clientX - rect.left) * scaleX
   const y = (e.clientY - rect.top) * scaleY
-  store.engine.applyImpulse(x, y, 300)
+  store.applyBrush(x, y)
+}
+
+let isMouseDown = false
+function onMouseDown(e: MouseEvent) {
+  isMouseDown = true
+  onClick(e)
+}
+function onMouseMove(e: MouseEvent) {
+  if (isMouseDown) {
+    onClick(e)
+  }
+}
+function onMouseUp() {
+  isMouseDown = false
 }
 
 onMounted(() => {
@@ -133,7 +241,10 @@ onUnmounted(() => {
       :width="W"
       :height="H"
       class="rounded-lg border border-gray-700 cursor-crosshair w-full max-w-[800px]"
-      @click="onClick"
+      @mousedown="onMouseDown"
+      @mousemove="onMouseMove"
+      @mouseup="onMouseUp"
+      @mouseleave="onMouseUp"
     />
   </div>
 </template>

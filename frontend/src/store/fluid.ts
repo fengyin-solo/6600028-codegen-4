@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { SPHEngine, DEFAULT_PARAMS, PRESETS } from '../utils/sph-engine'
-import type { SimParams, Preset, Particle } from '../types'
+import type { SimParams, Preset, Particle, TemperatureSource } from '../types'
 
 export const useFluidStore = defineStore('fluid', {
   state: () => ({
@@ -15,6 +15,7 @@ export const useFluidStore = defineStore('fluid', {
     _lastTime: 0,
     _fpsAccum: 0,
     _fpsFrames: 0,
+    brushMode: 'impulse' as 'impulse' | 'heat' | 'cold' | 'source-heat' | 'source-cold',
   }),
   getters: {
     particleArray: (state) => state.engine?.particles ?? [],
@@ -27,6 +28,12 @@ export const useFluidStore = defineStore('fluid', {
       if (!state.engine || state.engine.particles.length === 0) return 0
       return Math.max(...state.engine.particles.map(p => Math.sqrt(p.vx * p.vx + p.vy * p.vy)))
     },
+    avgTemperature: (state) => {
+      if (!state.engine || state.engine.particles.length === 0) return 0
+      const sum = state.engine.particles.reduce((s, p) => s + p.temperature, 0)
+      return sum / state.engine.particles.length
+    },
+    temperatureSources: (state) => state.engine?.temperatureSources ?? [],
   },
   actions: {
     initSimulation(preset?: Preset) {
@@ -38,6 +45,9 @@ export const useFluidStore = defineStore('fluid', {
       const canvas = { width: 800, height: 500 }
       this.engine = new SPHEngine(this.particleCount, canvas.width, canvas.height, this.params)
       this.engine.initParticles(this.currentPreset.initialConfig, this.particleCount)
+      if (this.currentPreset.temperatureSources) {
+        this.engine.setTemperatureSources(this.currentPreset.temperatureSources)
+      }
       this.frameCount = 0
       this.fps = 0
     },
@@ -87,13 +97,41 @@ export const useFluidStore = defineStore('fluid', {
       }
       this.frameCount++
     },
-    updateParam(key: keyof SimParams, value: number) {
-      this.params[key] = value
+    updateParam(key: keyof SimParams, value: number | boolean) {
+      this.params[key] = value as any
       if (this.engine) {
-        this.engine.params[key] = value
+        this.engine.params[key] = value as any
         if (key === 'smoothingRadius') {
           this.engine['cellSize'] = value
         }
+      }
+    },
+    setBrushMode(mode: 'impulse' | 'heat' | 'cold' | 'source-heat' | 'source-cold') {
+      this.brushMode = mode
+    },
+    applyBrush(x: number, y: number) {
+      if (!this.engine) return
+      switch (this.brushMode) {
+        case 'impulse':
+          this.engine.applyImpulse(x, y, 300)
+          break
+        case 'heat':
+          this.engine.applyTemperature(x, y, 'heat', 40)
+          break
+        case 'cold':
+          this.engine.applyTemperature(x, y, 'cold', 40)
+          break
+        case 'source-heat':
+          this.engine.addTemperatureSource(x, y, 'heat', 80)
+          break
+        case 'source-cold':
+          this.engine.addTemperatureSource(x, y, 'cold', 80)
+          break
+      }
+    },
+    clearSources() {
+      if (this.engine) {
+        this.engine.clearTemperatureSources()
       }
     },
   },
